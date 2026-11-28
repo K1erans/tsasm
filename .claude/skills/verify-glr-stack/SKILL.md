@@ -58,7 +58,7 @@ Covered in `src/parser.s`:
 - `p_add_version`, `p_remove_version`, `p_renumber`, `p_add_link`, `p_merge`, `p_reduce_gss` (`src/parser.s:1622-2327`)
 - `.Lmain_condense` (`src/parser.s:3086-3139`)
 
-Last confirmed in sync: 2026-11-23, at commit `5158821` (`5158821c658bdff9a07301a31a21f37220349258`), recorded in `verification/glr-stack/synced.sha256`.
+Last confirmed in sync: 2026-11-23, at commit `b0a8496` (`b0a8496b5962f0c5ecce75a86c0c2b01a3e96be2`), recorded in `verification/glr-stack/synced.sha256`.
 
 ## What this does not cover
 

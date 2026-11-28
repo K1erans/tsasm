@@ -49,7 +49,7 @@ Exit 0 means every property matches `expected.tsv` (and with `--mutants`, every 
 - `OUT OF SYNC` (exit 2): an assembly or header line mirrored in `anchors.tsv` changed or moved. Go to "When the code changes".
 - `NOTE covered files changed`: the anchors still match, but `src/parser.s` or `tsasm.h` was edited since `synced.sha256` was recorded. Read the diff for new buffer allocations, new unwind paths, or changes to `.Lmain_ret` / `p_release_work` / `p_release`, then run `verification/parser-memory/check.sh --confirm --all`.
 - `CHANGED` (exit 1): a property's result differs from `expected.tsv`. The trace printed beneath it is the shortest sequence of steps that violates the invariant.
-- `KNOWN FINDING`: a property recorded as `FAIL` in `expected.tsv` (`BigParseOutputDropped` today), with its counterexample trace.
+- `KNOWN FINDING`: a property recorded as `FAIL` in `expected.tsv`, with its counterexample trace.
 
 Read every result with the `/statechart` skill. It shows each invariant violation the checker finds as its shortest path in plain words, and when the check passes it draws a chart of how the system moves between states.
 
@@ -59,7 +59,7 @@ Take the printed trace and walk it through `src/parser.s`, one instruction block
 
 ## When the code changes
 
-1. Update `ParserMemory.tla` (or `GlrStack.tla`) to match what `src/parser.s` now does. If `src/parser.s:2984-2989` is fixed to drop `C_OUT` after a parse that ran `p_release_work`, set `dropbig=TRUE` in `verification/parser-memory/check.sh` (and `DropsBigOutAfterWorkRelease = TRUE` in `ParserMemory.cfg`), and change `BigParseOutputDropped` from `FAIL` to `PASS` in `verification/parser-memory/expected.tsv`.
+1. Update `ParserMemory.tla` (or `GlrStack.tla`) to match what `src/parser.s` now does.
 2. Update `anchors.tsv` so every mirrored line has its exact text and count in `src/parser.s` and `tsasm.h`.
 3. Run `verification/parser-memory/check.sh --all --mutants` (and `make check-gopkg` if `src/parser.s` changed).
 4. Only after reading `src/parser.s` and `tsasm.h` side by side with the models, run `verification/parser-memory/check.sh --confirm --all` and update the commit hash below.
@@ -75,7 +75,7 @@ Covered in `src/parser.s` and `tsasm.h`:
 - `tsasm_parse` entry and `.Lmain_ret` (`src/parser.s:2967-3025, 3141-3175`): entry `C_RETAIN` check, 4 GiB length rejection, `C_NODELIM` and `C_NAVAIL` initialization, `.Lmain_ret` `p_release_work` vs `p_release` dispatch, and `*nodes` (`C_RESULT`) assignment.
 - `tsasm_parser_new`, `tsasm_parser_free`, `tsasm_parser_set_memory_limit`, and `tsasm_parser_set_retain` (`src/parser.s:3183-3243`, `tsasm.h:23-46`).
 
-Last confirmed in sync: 2026-11-23, at commit `5158821` (`5158821c658bdff9a07301a31a21f37220349258`), recorded in `verification/parser-memory/synced.sha256` and `verification/glr-stack/synced.sha256`.
+Last confirmed in sync: 2026-11-23, at commit `b0a8496` (`b0a8496b5962f0c5ecce75a86c0c2b01a3e96be2`), recorded in `verification/parser-memory/synced.sha256` and `verification/glr-stack/synced.sha256`.
 
 ## What this does not cover
 
