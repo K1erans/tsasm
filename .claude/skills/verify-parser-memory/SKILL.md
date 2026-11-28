@@ -33,7 +33,7 @@ All seven properties hold on the current code (`PASS` in `verification/parser-me
 
 Two bugs were found and fixed; their guards are now boolean switches in `ParserMemory.tla` so removing either one fails `check.sh --mutants`:
 
-- `BigParseOutputDropped` (found and fixed 2026-11-23, guarded by `DropsBigOutAfterWorkRelease`). `tsasm.h:31-33` states: *"A parse that needed more [than `C_RETAIN`] frees its working buffers before it returns, keeping only the node array it returns, and the next parse frees that too."* At `.Lmain_ret` (`src/parser.s:3148-3156`), when a successful parse has `C_MEMUSED > C_RETAIN`, `p_release_work` (`src/parser.s:361-376`) frees all 9 working buffers (`C_NODES` through `C_SLK`, setting `C_NCAP = 0`) and sets `C_MEMUSED = C_OUTCAP << 4`. Previously, `tsasm_parse` entry (`src/parser.s:2984-2989`, comment `# drop the last parse's big output array`) checked `cmp qword ptr [r15+C_MEMUSED], rax` (`C_MEMUSED > C_RETAIN`). Whenever Parse 1 had `work + out > C_RETAIN` while `0 < out <= C_RETAIN` (e.g., 48 MiB working buffers + 16 MiB `C_OUT` under the default 32 MiB retain cap), `p_release_work` lowered `C_MEMUSED` to 16 MiB `<= 32 MiB`, so Parse 2 skipped `p_release`, leaving Parse 1's 16 MiB `C_OUT` pinned and causing subsequent medium parses (`work > C_RETAIN - out`) to thrash `mmap`/`munmap` on all 9 working buffers on every call. `tsasm_parse` entry now checks `C_NCAP == 0 && C_OUTCAP != 0` (`src/parser.s:2984-2987`), which detects that the previous parse ran `p_release_work` and drops its `C_OUT` array. Regression test: `verification/parser-memory/repro.c`.
+- `BigParseOutputDropped` (found and fixed 2026-11-23, guarded by `DropsBigOutAfterWorkRelease`). `tsasm.h:31-33` states: *"A parse that needed more [than `C_RETAIN`] frees its working buffers before it returns, keeping only the node array it returns, and the next parse frees that too."* At `.Lmain_ret` (`src/parser.s:3149-3157`), when a successful parse has `C_MEMUSED > C_RETAIN`, `p_release_work` (`src/parser.s:361-376`) frees all 9 working buffers (`C_NODES` through `C_SLK`, setting `C_NCAP = 0`) and sets `C_MEMUSED = C_OUTCAP << 4`. Previously, `tsasm_parse` entry (`src/parser.s:2984-2989`, comment `# drop the last parse's big output array`) checked `cmp qword ptr [r15+C_MEMUSED], rax` (`C_MEMUSED > C_RETAIN`). Whenever Parse 1 had `work + out > C_RETAIN` while `0 < out <= C_RETAIN` (e.g., 48 MiB working buffers + 16 MiB `C_OUT` under the default 32 MiB retain cap), `p_release_work` lowered `C_MEMUSED` to 16 MiB `<= 32 MiB`, so Parse 2 skipped `p_release`, leaving Parse 1's 16 MiB `C_OUT` pinned and causing subsequent medium parses (`work > C_RETAIN - out`) to thrash `mmap`/`munmap` on all 9 working buffers on every call. `tsasm_parse` entry now checks `C_NCAP == 0 && C_OUTCAP != 0` (`src/parser.s:2984-2987`), which detects that the previous parse ran `p_release_work` and drops its `C_OUT` array. Regression test: `verification/parser-memory/repro.c`.
 - `NodeBudgetEnforced` (found 2026-11-22 in `decisions.tsv` row 34, guarded by `CapsNavailByNodeLim`). Before `p_set_navail` (`C_NAVAIL = min(C_NCAP, C_NODELIM)` at `src/parser.s:300-303`), `C_NODELIM` was checked only when `C_NODES` grew, so a warm parser with a large retained `C_NODES` arena could allocate past `C_NODELIM`. Turning off `CapsNavailByNodeLim` in `check.sh --mutants` breaks `NodeBudgetEnforced`.
 
 ## Run it
@@ -50,8 +50,6 @@ Exit 0 means every property matches `expected.tsv` (and with `--mutants`, every 
 - `NOTE covered files changed`: the anchors still match, but `src/parser.s` or `tsasm.h` was edited since `synced.sha256` was recorded. Read the diff for new buffer allocations, new unwind paths, or changes to `.Lmain_ret` / `p_release_work` / `p_release`, then run `verification/parser-memory/check.sh --confirm --all`.
 - `CHANGED` (exit 1): a property's result differs from `expected.tsv`. The trace printed beneath it is the shortest sequence of steps that violates the invariant.
 - `KNOWN FINDING`: a property recorded as `FAIL` in `expected.tsv`, with its counterexample trace.
-
-Read every result with the `/statechart` skill. It shows each invariant violation the checker finds as its shortest path in plain words, and when the check passes it draws a chart of how the system moves between states.
 
 ## Real bug or modeling error?
 
@@ -72,8 +70,8 @@ Covered in `src/parser.s` and `tsasm.h`:
 - `p_limit` and `p_oom` (`src/parser.s:334-341`): mid-parse stack unwind via `C_SAVEDRSP` to `.Lmain_ret`.
 - `RELEASE`, `p_free_buf`, `p_release_work`, and `p_release` (`src/parser.s:345-385`): `MAP_MIN`-matched `munmap` vs `free`, working-buffer release (`C_MEMUSED = C_OUTCAP << 4`), and full release (`C_MEMUSED = 0`).
 - `p_emit` (`src/parser.s:2806-2958`): initial and incremental `C_OUT` growth (`.Lem_grow`) and `C_ESTK` growth.
-- `tsasm_parse` entry and `.Lmain_ret` (`src/parser.s:2967-3025, 3141-3175`): entry `C_RETAIN` check, 4 GiB length rejection, `C_NODELIM` and `C_NAVAIL` initialization, `.Lmain_ret` `p_release_work` vs `p_release` dispatch, and `*nodes` (`C_RESULT`) assignment.
-- `tsasm_parser_new`, `tsasm_parser_free`, `tsasm_parser_set_memory_limit`, and `tsasm_parser_set_retain` (`src/parser.s:3183-3243`, `tsasm.h:23-46`).
+- `tsasm_parse` entry and `.Lmain_ret` (`src/parser.s:2967-3026, 3142-3176`): entry `C_NCAP`/`C_OUTCAP` check, 4 GiB length rejection, `C_NODELIM` and `C_NAVAIL` initialization, `.Lmain_ret` `p_release_work` vs `p_release` dispatch, and `*nodes` (`C_RESULT`) assignment.
+- `tsasm_parser_new`, `tsasm_parser_free`, `tsasm_parser_set_memory_limit`, and `tsasm_parser_set_retain` (`src/parser.s:3184-3244`, `tsasm.h:23-46`).
 
 Last confirmed in sync: 2026-11-23, at commit `b0a8496` (`b0a8496b5962f0c5ecce75a86c0c2b01a3e96be2`), recorded in `verification/parser-memory/synced.sha256` and `verification/glr-stack/synced.sha256`.
 
@@ -85,7 +83,7 @@ Last confirmed in sync: 2026-11-23, at commit `b0a8496` (`b0a8496b5962f0c5ecce75
 
 ## The GLR stack and mark-and-sweep GC have their own model
 
-`verification/glr-stack/GlrStack.tla` models the graph-structured stack, fast-path single-link in-place reductions (`.Lad_inplace` and `p_reduce_fast`), general/fork reductions across merged DAG nodes (`p_reduce_gss`), head merging and extension-block link attachment (`p_merge`, `p_add_link`), version condensation (`.Lmain_condense`), and stack-node / extension-block mark-and-sweep garbage collection (`p_snode_slow`, `p_gc`) in `src/parser.s:558-2327, 2587-2696, 3086-3139`.
+`verification/glr-stack/GlrStack.tla` models the graph-structured stack, fast-path single-link in-place reductions (`.Lad_inplace` and `p_reduce_fast`), general/fork reductions across merged DAG nodes (`p_reduce_gss`), head merging and extension-block link attachment (`p_merge`, `p_add_link`), version condensation (`.Lmain_condense`), and stack-node / extension-block mark-and-sweep garbage collection (`p_snode_slow`, `p_gc`) in `src/parser.s:558-2327, 2587-2696, 3087-3140`.
 
 | Property | In plain words | Harm if broken |
 | --- | --- | --- |

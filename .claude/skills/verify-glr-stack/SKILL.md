@@ -37,8 +37,6 @@ verification/glr-stack/check.sh --mutants      # also proves every property fail
 verification/parser-memory/check.sh --all --mutants # runs both ParserMemory.tla and GlrStack.tla
 ```
 
-Read every result with the `/statechart` skill. It shows each invariant violation the checker finds as its shortest path in plain words, and when the check passes it draws a chart of how the system moves between states.
-
 ## Real bug or modeling error?
 
 Walk any counterexample trace step by step through `src/parser.s` using `anchors.tsv`. If every step can execute in `src/parser.s`, it is a real bug: reproduce it in C against `libtsasm.a` and report it without modifying `src/parser.s` unless asked. If an assembly branch prevents a step, add that guard to `GlrStack.tla` and `anchors.tsv` and rerun.
@@ -56,7 +54,7 @@ Covered in `src/parser.s`:
 - `p_ext_new`, `p_link_addr`, `p_push`, `SHIFT_LEAF`, `p_shift` (`src/parser.s:702-855`)
 - `p_reduce_fast` (`.Lrf_general`, `.Lrf_quick`, `.Lrf_fork`, `.Lrf_place`, `src/parser.s:878-1400`) and `.Lad_inplace` (`src/parser.s:2587-2696`)
 - `p_add_version`, `p_remove_version`, `p_renumber`, `p_add_link`, `p_merge`, `p_reduce_gss` (`src/parser.s:1622-2327`)
-- `.Lmain_condense` (`src/parser.s:3086-3139`)
+- `.Lmain_condense` (`src/parser.s:3087-3140`)
 
 Last confirmed in sync: 2026-11-23, at commit `b0a8496` (`b0a8496b5962f0c5ecce75a86c0c2b01a3e96be2`), recorded in `verification/glr-stack/synced.sha256`.
 

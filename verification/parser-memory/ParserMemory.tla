@@ -18,9 +18,9 @@ CONSTANTS
     CommitsAfterAlloc,           \* p_grow (src/parser.s:271-273): store ptr, capacity and C_MEMUSED only after allocation succeeds
     MigratesAtMapMin,            \* p_grow / p_free_buf (src/parser.s:225-266, 356-358): cross MAP_MIN via mmap+memcpy+free
     CapsNavailByNodeLim,         \* p_set_navail / p_grow_nodes (src/parser.s:285-286, 300-303): C_NAVAIL = min(C_NCAP, C_NODELIM)
-    ReleasesAllOnFailedBigParse, \* .Lmain_ret (src/parser.s:3153-3157): failed parse (rax < 0) over C_RETAIN calls p_release
-    ClearsResultOnError,         \* .Lmain_ret (src/parser.s:3164-3167): *nodes = NULL when rax < 0
-    ReleasesOnLoweredCap,        \* tsasm_parser_set_memory_limit / set_retain (src/parser.s:3222-3226, 3236-3240): p_release if C_MEMUSED > rsi
+    ReleasesAllOnFailedBigParse, \* .Lmain_ret (src/parser.s:3154-3158): failed parse (rax < 0) over C_RETAIN calls p_release
+    ClearsResultOnError,         \* .Lmain_ret (src/parser.s:3165-3168): *nodes = NULL when rax < 0
+    ReleasesOnLoweredCap,        \* tsasm_parser_set_memory_limit / set_retain (src/parser.s:3223-3227, 3237-3241): p_release if C_MEMUSED > rsi
     DropsBigOutAfterWorkRelease  \* tsasm_parse (src/parser.s:2984-2987): drop C_OUT at parse entry when p_release_work left C_NCAP = 0 and C_OUTCAP != 0
 
 VARIABLES
@@ -60,7 +60,7 @@ KindAfterGrow(oldKind, newCap) ==
     ELSE IF oldKind = "heap" THEN "heap"
     ELSE "mmap"
 
-\* tsasm_parser_new (src/parser.s:3183-3199)
+\* tsasm_parser_new (src/parser.s:3184-3200)
 Init ==
     /\ phase = "idle"
     /\ workCap = 0 /\ workKind = "none" /\ ncap = 0
@@ -71,7 +71,7 @@ Init ==
     /\ workReleased = FALSE
     /\ act = "ParserNew"
 
-\* tsasm_parse entry (src/parser.s:2984-3052) with node budget lim \in {1, 2}
+\* tsasm_parse entry (src/parser.s:2984-3053) with node budget lim \in {1, 2}
 ParseEntry(lim, name) ==
     LET drop == (memUsed > retain) \/ (DropsBigOutAfterWorkRelease /\ workReleased)
         nextNcap == IF drop THEN 0 ELSE ncap
@@ -92,10 +92,10 @@ ParseEntry(lim, name) ==
 ParseStartSmall == TRUE /\ ParseEntry(1, "ParseStartSmall")
 ParseStartLarge == TRUE /\ ParseEntry(2, "ParseStartLarge")
 
-\* tsasm_parse input length check: len >= 0xFFFFFFF0 (src/parser.s:3008-3011)
+\* tsasm_parse input length check: len >= 0xFFFFFFF0 (src/parser.s:3009-3012)
 RejectOversizeLen ==
-    /\ phase = "parsing" \* src/parser.s:3010
-    /\ nn = 0 \* src/parser.s:3010
+    /\ phase = "parsing" \* src/parser.s:3011
+    /\ nn = 0 \* src/parser.s:3011
     /\ phase' = "ret_err"
     /\ act' = "RejectOversizeLen"
     /\ UNCHANGED <<workCap, workKind, ncap, nn, nodeLim, navail, outCap, outKind,
@@ -185,8 +185,8 @@ EmitOut(need, name) ==
     LET newOut == Max(outCap, need)
         delta == newOut - outCap
     IN
-    /\ phase = "parsing" \* src/parser.s:3146
-    /\ workCap > 0 \* src/parser.s:3027
+    /\ phase = "parsing" \* src/parser.s:3147
+    /\ workCap > 0 \* src/parser.s:3028
     /\ IF ChargesBeforeAlloc /\ memUsed + delta > memLimit
        THEN /\ phase' = "ret_err"
             /\ UNCHANGED <<outCap, outKind, memUsed>>
@@ -205,8 +205,8 @@ EmitAbortAfterGrow ==
     LET newOut == Max(outCap, 1)
         delta == newOut - outCap
     IN
-    /\ phase = "parsing" \* src/parser.s:3146
-    /\ workCap > 0 \* src/parser.s:3027
+    /\ phase = "parsing" \* src/parser.s:3147
+    /\ workCap > 0 \* src/parser.s:3028
     /\ (ChargesBeforeAlloc => memUsed + delta <= memLimit) \* src/parser.s:212
     /\ phase' = "ret_err"
     /\ outCap' = newOut
@@ -215,17 +215,17 @@ EmitAbortAfterGrow ==
     /\ act' = "EmitAbortAfterGrow"
     /\ UNCHANGED <<workCap, workKind, ncap, nn, nodeLim, navail, memLimit, retain, resultPtr, lastStatus, workReleased>>
 
-\* .Lmain_end when C_FINISHED < 0 -> ERR_SYNTAX (src/parser.s:3141-3145)
+\* .Lmain_end when C_FINISHED < 0 -> ERR_SYNTAX (src/parser.s:3142-3146)
 SyntaxError ==
-    /\ phase = "parsing" \* src/parser.s:3142
+    /\ phase = "parsing" \* src/parser.s:3143
     /\ phase' = "ret_err"
     /\ act' = "SyntaxError"
     /\ UNCHANGED <<workCap, workKind, ncap, nn, nodeLim, navail, outCap, outKind,
                    memUsed, memLimit, retain, resultPtr, lastStatus, workReleased>>
 
-\* .Lmain_ret on successful parse (rax >= 0, src/parser.s:3147-3175)
+\* .Lmain_ret on successful parse (rax >= 0, src/parser.s:3148-3176)
 MainRetOk ==
-    /\ phase = "ret_ok" \* src/parser.s:3147
+    /\ phase = "ret_ok" \* src/parser.s:3148
     /\ phase' = "idle"
     /\ IF memUsed > retain
        THEN /\ workCap' = 0 /\ workKind' = "none" /\ ncap' = 0
@@ -238,9 +238,9 @@ MainRetOk ==
     /\ act' = "MainRetOk"
     /\ UNCHANGED <<nn, nodeLim, navail, outCap, outKind, memLimit, retain>>
 
-\* .Lmain_ret on failed parse (rax < 0: ERR_SYNTAX, ERR_LIMIT, ERR_NOMEM, src/parser.s:3147-3175)
+\* .Lmain_ret on failed parse (rax < 0: ERR_SYNTAX, ERR_LIMIT, ERR_NOMEM, src/parser.s:3148-3176)
 MainRetErr ==
-    /\ phase = "ret_err" \* src/parser.s:3147
+    /\ phase = "ret_err" \* src/parser.s:3148
     /\ phase' = "idle"
     /\ IF memUsed > retain
        THEN IF ReleasesAllOnFailedBigParse
@@ -256,10 +256,10 @@ MainRetErr ==
     /\ act' = "MainRetErr"
     /\ UNCHANGED <<nn, nodeLim, navail, memLimit, retain>>
 
-\* tsasm_parser_set_memory_limit (src/parser.s:3220-3228)
+\* tsasm_parser_set_memory_limit (src/parser.s:3221-3229)
 SetLimit(newLim, name) ==
-    /\ phase = "idle" \* src/parser.s:3220
-    /\ memLimit # newLim \* src/parser.s:3221
+    /\ phase = "idle" \* src/parser.s:3221
+    /\ memLimit # newLim \* src/parser.s:3222
     /\ memLimit' = newLim
     /\ IF ReleasesOnLoweredCap /\ memUsed > newLim
        THEN /\ workCap' = 0 /\ workKind' = "none" /\ ncap' = 0
@@ -273,10 +273,10 @@ SetLimit(newLim, name) ==
 SetLimitLow     == TRUE /\ SetLimit(1, "SetLimitLow")
 SetLimitDefault == TRUE /\ SetLimit(4, "SetLimitDefault")
 
-\* tsasm_parser_set_retain (src/parser.s:3234-3242)
+\* tsasm_parser_set_retain (src/parser.s:3235-3243)
 SetRetain(newRet, name) ==
-    /\ phase = "idle" \* src/parser.s:3234
-    /\ retain # newRet \* src/parser.s:3235
+    /\ phase = "idle" \* src/parser.s:3235
+    /\ retain # newRet \* src/parser.s:3236
     /\ retain' = newRet
     /\ IF ReleasesOnLoweredCap /\ memUsed > newRet
        THEN /\ workCap' = 0 /\ workKind' = "none" /\ ncap' = 0
@@ -290,10 +290,10 @@ SetRetain(newRet, name) ==
 SetRetainZero    == TRUE /\ SetRetain(0, "SetRetainZero")
 SetRetainDefault == TRUE /\ SetRetain(2, "SetRetainDefault")
 
-\* tsasm_parser_free (src/parser.s:3205-3214)
+\* tsasm_parser_free (src/parser.s:3206-3215)
 ParserFree ==
-    /\ phase = "idle" \* src/parser.s:3205
-    /\ memUsed > 0 \* src/parser.s:3210
+    /\ phase = "idle" \* src/parser.s:3206
+    /\ memUsed > 0 \* src/parser.s:3211
     /\ workCap' = 0 /\ workKind' = "none" /\ ncap' = 0
     /\ nn' = 0 /\ navail' = 0
     /\ outCap' = 0 /\ outKind' = "none"

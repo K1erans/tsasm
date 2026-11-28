@@ -485,6 +485,30 @@ static void *run_retain(void *arg) {
   if (r3 != r || r4 != r2) { res->pass = 0; note(res, "second parser gave %ld %ld, want %ld %ld", (long)r3, (long)r4, (long)r, (long)r2); }
   if (q_lowered - qbase > slack) { res->pass = 0; note(res, "set_retain(0) left %.1f MiB", (q_lowered - qbase) / MiB); }
   if (q_small - qbase > slack) { res->pass = 0; note(res, "retain 0 kept %.1f MiB after a small parse", (q_small - qbase) / MiB); }
+  // BigParseOutputDropped: work + out > C_RETAIN while out <= C_RETAIN (~48 MiB work + 16 MiB
+  // output under default 32 MiB retain); the next small parse must still drop the 16 MiB output.
+  Buf mid = {0};
+  bstr(&mid, PKG);
+  for (int i = 0; i < 45000; i++) {
+    char fn[64];
+    int n = snprintf(fn, sizeof fn, "func f%d() int { return %d + 1 }\n", i, i);
+    bput(&mid, fn, (size_t)n);
+  }
+  static const char tiny_src[] = "package p\nvar x = 1\n";
+  TsasmParser *m = tsasm_parser_new();
+  double mbase = rss_bytes();
+  int64_t r5 = timed_parse(res, m, mid.p, mid.len, &nodes);
+  double m_mid = rss_bytes(), mout = r5 > 0 ? r5 * (double)sizeof(TsasmNode) : 0;
+  int64_t r6 = timed_parse(res, m, (const uint8_t *)tiny_src, sizeof tiny_src - 1, &nodes);
+  double m_tiny = rss_bytes();
+  tsasm_parser_free(m);
+  printf("  mid parse (out <= retain): after %.2f MB parse +%.1f MiB (nodes %.1f), after tiny parse +%.2f MiB\n",
+         mid.len / 1e6, (m_mid - mbase) / MiB, mout / MiB, (m_tiny - mbase) / MiB);
+  if (r5 <= 0 || r6 != 11) { res->pass = 0; note(res, "mid/tiny parses gave %ld %ld", (long)r5, (long)r6); }
+  if (mout <= 8 * MiB || mout > TSASM_DEFAULT_RETAIN) { res->pass = 0; note(res, "mid output %.1f MiB outside (8, retain]", mout / MiB); }
+  if (m_mid - mbase > mout + slack) { res->pass = 0; note(res, "mid parse kept %.1f MiB beyond nodes", (m_mid - mbase - mout) / MiB); }
+  if (m_tiny - mbase > slack) { res->pass = 0; note(res, "tiny parse kept %.1f MiB from mid parse output", (m_tiny - mbase) / MiB); }
+  bfree(&mid);
   bfree(&body); bfree(&big); bfree(&small);
   x->expect = E_ACC;
   return NULL;

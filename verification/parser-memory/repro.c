@@ -1,4 +1,4 @@
-// Regression test for BigParseOutputDropped (src/parser.s:2984-2993 and 3147-3160).
+// Regression test for BigParseOutputDropped (src/parser.s:2984-2992 and 3148-3161).
 //
 // Build and run from the repository root:
 //   make libtsasm.a
@@ -8,7 +8,7 @@
 //   1. ParseStartLarge: start Parse 1 on a 1.73 MB Go input under the default 32 MiB retain cap.
 //   2. GrowWorkMapMin:  working buffers (C_NODES, C_KIDS, C_SN, ...) grow to ~48 MiB (>= MAP_MIN).
 //   3. EmitLargeOut:    p_emit grows C_OUT to 16 MiB (1,048,576 TsasmNode entries), total C_MEMUSED = 64 MiB > 32 MiB.
-//   4. MainRetOk:       at .Lmain_ret (src/parser.s:3148-3156), C_MEMUSED (64 MiB) > C_RETAIN (32 MiB), so
+//   4. MainRetOk:       at .Lmain_ret (src/parser.s:3149-3157), C_MEMUSED (64 MiB) > C_RETAIN (32 MiB), so
 //                       p_release_work frees all 9 working buffers (C_NCAP = 0) and sets C_MEMUSED = C_OUTCAP << 4 = 16 MiB.
 //   5. ParseStartSmall: start Parse 2 on a 20-byte Go input ("package p\nvar x = 1\n").
 //                       At tsasm_parse entry (src/parser.s:2984-2987), C_NCAP == 0 and C_OUTCAP != 0, so p_release

@@ -7,7 +7,7 @@
    (p_snode_slow, p_gc) in src/parser.s.
 
    Stack node 0 is the base node created at the start of tsasm_parse
-   (src/parser.s:3040: state 1, 0 links, unmarked). Nodes 1..MaxNodes live in
+   (src/parser.s:3041: state 1, 0 links, unmarked). Nodes 1..MaxNodes live in
    the C_SN arena. Each allocated stack node has link count nl \in 0..2:
    link 0 is stored inline at SN_L0 (src/parser.s:129), and link 1 lives in an
    extension block from C_XB attached at SN_EXT (src/parser.s:132, 1901-1907).
@@ -25,7 +25,7 @@ CONSTANTS
     GCSweepsExtBlocks,            \* .Lgc_sweep (src/parser.s:639-640, 649-656): recycle SN_EXT to C_XFREE and set SN_NL = 0 on unmarked nodes
     GCClearsMarks,                \* .Lgc_sweep (src/parser.s:646, 657): clear SN_MARK on all surviving nodes and node 0
     AddLinkRejectsSelf,           \* p_add_link (src/parser.s:1808-1809): cmp r13d, r12d; je .Lal_ret prevents self-loop links
-    CondenseRemovesDead,          \* .Lmain_condense (src/parser.s:3094-3098): remove versions with H_DEAD != 0
+    CondenseRemovesDead,          \* .Lmain_condense (src/parser.s:3095-3099): remove versions with H_DEAD != 0
     MergeChecksLive               \* p_merge (src/parser.s:1966-1969): refuse to merge a dead version with a live version
 
 VARIABLES
@@ -69,7 +69,7 @@ Reachable == ReachFrom(HeadRoots, TRUE)
 \* Smallest node index in a non-empty subset S of Nodes.
 PickMin(S) == CHOOSE x \in S : \A y \in S : x <= y
 
-\* tsasm_parse initial stack setup: node 0 is base, version 0 on node 0 (src/parser.s:3021-3051).
+\* tsasm_parse initial stack setup: node 0 is base, version 0 on node 0 (src/parser.s:3022-3052).
 Init ==
     /\ snn = 1
     /\ nh = 1
@@ -89,7 +89,7 @@ PushV1 ==
     LET useFree == sfree # {}
         n == IF useFree THEN PickMin(sfree) ELSE snn
     IN
-    /\ ~h1Dead \* src/parser.s:3062
+    /\ ~h1Dead \* src/parser.s:3063
     /\ (useFree \/ snn <= 3) \* src/parser.s:564
     /\ h1Node' = n
     /\ snn' = IF useFree THEN snn ELSE snn + 1
@@ -109,7 +109,7 @@ ForkV2 ==
         n == IF useFree THEN PickMin(sfree) ELSE snn
     IN
     /\ nh = 1 \* src/parser.s:1623
-    /\ ~h1Dead \* src/parser.s:3062
+    /\ ~h1Dead \* src/parser.s:3063
     /\ h1Node # 0 \* src/parser.s:2718
     /\ (useFree \/ snn <= 3) \* src/parser.s:564
     /\ nh' = 2
@@ -130,8 +130,8 @@ PushV2 ==
     LET useFree == sfree # {}
         n == IF useFree THEN PickMin(sfree) ELSE snn
     IN
-    /\ nh = 2 \* src/parser.s:3058
-    /\ ~h2Dead \* src/parser.s:3062
+    /\ nh = 2 \* src/parser.s:3059
+    /\ ~h2Dead \* src/parser.s:3063
     /\ (useFree \/ snn <= 3) \* src/parser.s:564
     /\ h2Node' = n
     /\ snn' = IF useFree THEN snn ELSE snn + 1
@@ -147,11 +147,11 @@ PushV2 ==
 
 \* p_merge + p_add_link: version 1's head links join version 0's head via an extension block in C_XB,
 \* leaving version 1's old head node unreachable for p_gc while l0[h2Node] stays reachable ONLY via l1[h1Node]
-\* (src/parser.s:1794-2007, 3117-3120).
+\* (src/parser.s:1794-2007, 3118-3121).
 MergeV2IntoV1 ==
     LET target == l0[h2Node]
     IN
-    /\ nh = 2 \* src/parser.s:3089
+    /\ nh = 2 \* src/parser.s:3090
     /\ h1Node # 0 \* src/parser.s:1970
     /\ h2Node # 0 \* src/parser.s:1971
     /\ h1Node # h2Node \* src/parser.s:1829
@@ -170,7 +170,7 @@ MergeV2IntoV1 ==
 
 \* p_add_link attempted with link.node == self (src/parser.s:1808-1809: cmp r13d, r12d; je .Lal_ret).
 TryAddSelfLink ==
-    /\ ~h1Dead \* src/parser.s:3062
+    /\ ~h1Dead \* src/parser.s:3063
     /\ h1Node # 0 \* src/parser.s:1808
     /\ nl[h1Node] = 1 \* src/parser.s:1901
     /\ IF AddLinkRejectsSelf
@@ -188,7 +188,7 @@ ReduceInPlace ==
     LET popped == h1Node
         base == l0[popped]
     IN
-    /\ ~h1Dead \* src/parser.s:3062
+    /\ ~h1Dead \* src/parser.s:3063
     /\ popped # 0 \* src/parser.s:2603
     /\ (InPlaceRequiresSingleVersion => nh = 1) \* src/parser.s:2661
     /\ (InPlaceRequiresSingleLink => nl[popped] = 1) \* src/parser.s:2607
@@ -202,7 +202,7 @@ ReduceInPlace ==
 \* Unlike ReduceInPlace, p_reduce_gss does NOT put popped nodes onto C_SFREE directly; p_gc collects them later.
 ReduceMergedGSS ==
     /\ nh = 1 \* src/parser.s:2172
-    /\ ~h1Dead \* src/parser.s:3062
+    /\ ~h1Dead \* src/parser.s:3063
     /\ h1Node # 0 \* src/parser.s:1420
     /\ nl[h1Node] = 2 \* src/parser.s:1441
     /\ h1Node' = 0
@@ -213,7 +213,7 @@ ReduceMergedGSS ==
 \* Version 1 shares version 0's head node before a fast reduction (src/parser.s:1635).
 ShareHeadWithV2 ==
     /\ nh = 1 \* src/parser.s:1623
-    /\ ~h1Dead \* src/parser.s:3062
+    /\ ~h1Dead \* src/parser.s:3063
     /\ h1Node # 0 \* src/parser.s:1635
     /\ nh' = 2
     /\ h2Node' = h1Node /\ h2Dead' = FALSE
@@ -223,9 +223,9 @@ ShareHeadWithV2 ==
 
 \* .Lad_dead marks version 0 dead when no action applies while version 1 is still live (src/parser.s:2798-2799).
 MarkV1Dead ==
-    /\ nh = 2 \* src/parser.s:3058
-    /\ ~h1Dead \* src/parser.s:3062
-    /\ ~h2Dead \* src/parser.s:3062
+    /\ nh = 2 \* src/parser.s:3059
+    /\ ~h1Dead \* src/parser.s:3063
+    /\ ~h2Dead \* src/parser.s:3063
     /\ h1Dead' = TRUE
     /\ afterCondense' = FALSE
     /\ act' = "MarkV1Dead"
@@ -233,18 +233,18 @@ MarkV1Dead ==
 
 \* .Lad_dead marks version 1 dead when no action applies while version 0 is still live (src/parser.s:2798-2799).
 MarkV2Dead ==
-    /\ nh = 2 \* src/parser.s:3058
-    /\ ~h1Dead \* src/parser.s:3062
-    /\ ~h2Dead \* src/parser.s:3062
+    /\ nh = 2 \* src/parser.s:3059
+    /\ ~h1Dead \* src/parser.s:3063
+    /\ ~h2Dead \* src/parser.s:3063
     /\ h2Dead' = TRUE
     /\ afterCondense' = FALSE
     /\ act' = "MarkV2Dead"
     /\ UNCHANGED <<snn, nh, h1Node, h1Dead, h2Node, nl, l0, l1, mark, sfree, extOwned>>
 
-\* .Lmain_condense removes dead versions and caps active versions at MAXVERSIONS (src/parser.s:3086-3139).
+\* .Lmain_condense removes dead versions and caps active versions at MAXVERSIONS (src/parser.s:3087-3140).
 Condense ==
-    /\ nh = 2 \* src/parser.s:3089
-    /\ (h1Dead \/ h2Dead) \* src/parser.s:3094
+    /\ nh = 2 \* src/parser.s:3090
+    /\ (h1Dead \/ h2Dead) \* src/parser.s:3095
     /\ IF CondenseRemovesDead
        THEN /\ nh' = 1
             /\ h1Node' = IF h1Dead THEN h2Node ELSE h1Node
