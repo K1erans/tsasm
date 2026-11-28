@@ -9,7 +9,7 @@ readelf -SW "$lib" | awk '
   /^ *\[ *[0-9]+\]/ {
     sub(/^ *\[ *[0-9]+\] */, "")
     name = $1; size = hex($5); flags = $7
-    if (flags ~ /W/ && flags ~ /A/ && name != ".data.rel.ro" && size > 0) {
+    if (flags ~ /W/ && flags ~ /A/ && name !~ /^\.data\.rel\.ro(\.|$)/ && size > 0) {
       printf "%s: writable section %s (%d bytes)\n", obj, name, size; bad = 1
     }
   }

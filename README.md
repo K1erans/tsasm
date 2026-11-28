@@ -39,9 +39,9 @@ On every file that C tree-sitter rejects with a syntax error (49 Go, 5,176 C, 13
 
 ## Quick start
 
-### Go (`linux/amd64`, cgo)
+### Go (any platform with cgo)
 
-The repository root is a Go package. `cgo` assembles the pre-generated `.s` files directly with the system C toolchain, so `go get` requires no separate `make` step or `CGO_LDFLAGS`:
+The repository root is a Go package. On `linux/amd64`, `cgo` assembles the pre-generated `.s` files; on every other platform (ARM64 Linux, Apple Silicon, Windows, RISC-V, ...) it compiles the portable C11 runtime (`zparser_c.c`, `zlang_*_c.c`) instead. `go get` needs no separate `make` step or `CGO_LDFLAGS` either way. Build with `-tags tsasm_c` to use the C runtime on `linux/amd64` too:
 
 ```sh
 go get github.com/K1erans/tsasm
@@ -181,6 +181,7 @@ make check-gopkg            # verify Go package assembly copies are up to date
 make tools                  # build test/check_all, test/mtspeed, test/one, test/fuzz
 sh scripts/parity.sh        # verify 100% node parity across Go, C, Java, and JSON
 make stress                 # run full 126-check stress suite (~2 min)
+make stress-c-smoke         # stress suite against the portable C runtime
 make fuzz                   # build libFuzzer binaries per grammar in build/fuzz/
 make fuzz-regress           # replay regression corpus in both guard-page modes
 verification/parser-memory/check.sh --all --mutants # run TLA+ models and mutant checks
@@ -192,9 +193,11 @@ sh scripts/scaling.sh       # benchmark tsasm vs C tree-sitter at 1, 6, 12, and 
 ### Repository layout
 
 - `src/parser.s`: x86-64 GLR runtime, arena allocator, and pre-order output emitter.
-- `gen/gen.py`: compiles a tree-sitter `parser.c` into `build/lang_<name>.s` (parse tables, actions, lex modes, reserved words, symbol and field names, lexer state machines, and `TsasmLanguage` descriptor).
+- `src/parser.c`, `tsasm_internal.h`: portable C11 port of the same runtime, used off `linux/amd64`.
+- `gen/gen.py`: compiles a tree-sitter `parser.c` into `build/lang_<name>.s` (parse tables, actions, lex modes, reserved words, symbol and field names, lexer state machines, and `TsasmLanguage` descriptor), or with `--c` into `build/lang_<name>_c.c`.
 - `tsasm.h`, `tsasm.go`: C header and Go cgo wrapper.
 - `zparser_linux_amd64.s`, `zlang_*_linux_amd64.s`: pre-generated assembly files for `go get`.
+- `zparser_c.c`, `zlang_*_c.c`: pre-generated portable C files for `go get` on other platforms.
 - `test/`: C tree-sitter parity harness (`ref.c`, `check.c`), multi-threaded benchmark (`mtspeed.c`), memory profiler (`memprof.c`), C prototype (`proto.c`), and stress suite (`stress.c`).
 - `fuzz/`: libFuzzer harness (`target.c`), `PROT_NONE` guard-page allocator (`guard.c`), and regression inputs (`regress/`).
 - `scripts/covinstr.py`: assembly basic-block instrumenter for libFuzzer coverage counters.

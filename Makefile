@@ -68,9 +68,9 @@ check: tools
 .PHONY: tools check
 
 # Stress suite (test/stress.c): pathological inputs, retention, 20 threads (capped at 8 GB)
-stress stress-smoke:
+stress stress-smoke stress-c stress-c-smoke:
 	$(MAKE) -f test/stress.mk $@
-.PHONY: stress stress-smoke
+.PHONY: stress stress-smoke stress-c stress-c-smoke
 
 # ---- fuzzing: one libFuzzer binary per grammar, build/fuzz/<lang> ----
 # The asm gets libFuzzer coverage counters and the guard-page allocator (scripts/covinstr.py);
@@ -110,12 +110,42 @@ test/check_proto: test/check.c test/proto.c test/langs.h tsasm.h build/proto_par
 proto: test/check_proto
 .PHONY: proto
 
-# ---- Go package (tsasm.go): cgo assembles the z*_linux_amd64.s copies of the sources ----
-# Run after changing src/parser.s, gen/gen.py or a grammar; check-gopkg fails if they are stale.
-gopkg: $(GRAMMARS:%=build/lang_%.s)
-	cp src/parser.s zparser_linux_amd64.s
-	for g in $(GRAMMARS); do cp build/lang_$$g.s zlang_$${g}_linux_amd64.s; done
-check-gopkg: $(GRAMMARS:%=build/lang_%.s)
-	cmp src/parser.s zparser_linux_amd64.s
-	for g in $(GRAMMARS); do cmp build/lang_$$g.s zlang_$${g}_linux_amd64.s || exit 1; done
-.PHONY: gopkg check-gopkg
+# ---- portable C runtime (any CPU / OS without x86-64 assembly) ----
+CC ?= gcc
+CFLAGS_C ?= -O3 -std=c11 -I. -Wall -Wextra -Wno-unused-label
+
+build/lang_%_c.c: gen/gen.py $$(GRAMMAR_$$*)
+	@mkdir -p build
+	python3 gen/gen.py --c $(GRAMMAR_$*) $* build
+
+$(GRAMMARS:%=build/lang_%_c.o): build/%_c.o: build/%_c.c tsasm_internal.h tsasm.h
+	$(CC) $(CFLAGS_C) -c $< -o $@
+
+build/parser_c.o: src/parser.c tsasm_internal.h tsasm.h
+	@mkdir -p build
+	$(CC) $(CFLAGS_C) -c src/parser.c -o $@
+
+libtsasm_c.a: build/parser_c.o $(GRAMMARS:%=build/lang_%_c.o)
+	rm -f $@
+	ar rcs $@ $^
+
+check-static-c: libtsasm_c.a
+	sh scripts/check_static.sh libtsasm_c.a
+
+tools-c: libtsasm_c.a $(REFLIB)
+	gcc $(TOOLFLAGS) -o test/check_all_c test/check.c libtsasm_c.a $(REFLIB)
+	gcc $(TOOLFLAGS) -o test/mtspeed_c test/mtspeed.c libtsasm_c.a $(REFLIB)
+
+# ---- Go package (tsasm.go): asm on linux/amd64, portable C everywhere else ----
+# Run after changing src/parser.s, src/parser.c, gen/gen.py or a grammar; check-gopkg fails if stale.
+gopkg: $(GRAMMARS:%=build/lang_%.s) $(GRAMMARS:%=build/lang_%_c.c)
+	{ echo '//go:build !tsasm_c'; cat src/parser.s; } > zparser_linux_amd64.s
+	for g in $(GRAMMARS); do { echo '//go:build !tsasm_c'; cat build/lang_$$g.s; } > zlang_$${g}_linux_amd64.s; done
+	cp src/parser.c zparser_c.c
+	for g in $(GRAMMARS); do cp build/lang_$${g}_c.c zlang_$${g}_c.c; done
+check-gopkg: $(GRAMMARS:%=build/lang_%.s) $(GRAMMARS:%=build/lang_%_c.c)
+	tail -n +2 zparser_linux_amd64.s | cmp - src/parser.s
+	for g in $(GRAMMARS); do tail -n +2 zlang_$${g}_linux_amd64.s | cmp - build/lang_$$g.s || exit 1; done
+	cmp src/parser.c zparser_c.c
+	for g in $(GRAMMARS); do cmp build/lang_$${g}_c.c zlang_$${g}_c.c || exit 1; done
+.PHONY: gopkg check-gopkg check-static-c tools-c

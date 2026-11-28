@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
 """Generate one grammar's tables + lexer for tsasm from a tree-sitter generated parser.c.
 
-Usage: gen.py path/to/parser.c <name> outdir
+Usage: gen.py [--c] path/to/parser.c <name> outdir
 
-Emits outdir/lang_<name>.s (GNU as, intel syntax): parse tables, metadata, alias sequences, field
-ids, symbol and field names, ts_lex / ts_lex_keywords translated into assembly state machines, and the language
-descriptor. Its only global symbol is `const TsasmLanguage *tsasm_language_<name>(void)`; the
-descriptor layout is the L_* offsets in src/parser.s.
+Emits outdir/lang_<name>.s (GNU as, intel syntax) or, with --c, portable C11
+outdir/lang_<name>_c.c: parse tables, metadata, alias sequences, field ids,
+symbol and field names, ts_lex / ts_lex_keywords translated into state machines,
+and the language descriptor. Its only global symbol is
+`const TsasmLanguage *tsasm_language_<name>(void)`.
 """
 import re
 import sys
 
-src_path, NAME, outdir = sys.argv[1], sys.argv[2], sys.argv[3]
+args = sys.argv[1:]
+EMIT_C = False
+if args and args[0] == '--c':
+    EMIT_C = True
+    args = args[1:]
+src_path, NAME, outdir = args[0], args[1], args[2]
 assert re.fullmatch(r'[a-z][a-z0-9_]*', NAME), NAME
 SRC = open(src_path).read()
 
@@ -856,7 +862,310 @@ D += ['\t.text', '\t.globl tsasm_language_%s' % NAME, '\t.type tsasm_language_%s
 text = '\n'.join(l for l in TABLES + lex + D if not l.startswith('\t.globl tsg_')
                  and not l.startswith('\t.section .note.GNU-stack'))
 text = re.sub(r'\b(tsg|tsl)_', r'\1_%s_' % NAME, text) + '\n\t.section .note.GNU-stack,"",@progbits\n'
-open('%s/lang_%s.s' % (outdir, NAME), 'w').write(text)
 
-print('%s: states=%d large=%d symbols=%d tokens=%d actions=%d conflict_entries=%d lex_states=%d kw_states=%d eof_guards=%d' % (NAME,
-    STATE_COUNT, LARGE_STATE_COUNT, SYMBOL_COUNT, TOKEN_COUNT, len(actions), conflict_entries, n_main, n_kw, eof_guards))
+if not EMIT_C:
+    open('%s/lang_%s.s' % (outdir, NAME), 'w').write(text)
+    print('%s: states=%d large=%d symbols=%d tokens=%d actions=%d conflict_entries=%d lex_states=%d kw_states=%d eof_guards=%d' % (NAME,
+        STATE_COUNT, LARGE_STATE_COUNT, SYMBOL_COUNT, TOKEN_COUNT, len(actions), conflict_entries, n_main, n_kw, eof_guards))
+    sys.exit(0)
+
+# ---- portable C11 emission (--c) -------------------------------------------
+eof_cycle = {(pre, a, b) for _, pre, a, b, _ in eof_edges if reaches((pre, b), (pre, a))}
+c_used_sets = set()
+
+
+def cond_to_c(e):
+    k = e[0]
+    if k == 'cmp':
+        return '(la %s %d)' % (e[1], e[2])
+    if k == 'range':
+        a, b = e[1], e[2]
+        if a == b:
+            return '(la == %d)' % a
+        return '((uint32_t)(la - %d) <= %du)' % (a, b - a)
+    if k == 'eof':
+        return '(p >= end)'
+    if k == 'set':
+        c_used_sets.add(e[1])
+        return '((uint32_t)la < 128u ? tsl_ascii_%s[(uint32_t)la] : tsl_set_contains(tsl_set_%s, %du, la))' % (
+            e[1], e[1], len(charsets[e[1]]))
+    if k == 'not':
+        return '(!%s)' % cond_to_c(e[1])
+    if k == 'and':
+        return '(' + ' && '.join(cond_to_c(x) for x in e[1]) + ')'
+    if k == 'or':
+        return '(' + ' || '.join(cond_to_c(x) for x in e[1]) + ')'
+    raise ValueError(e)
+
+
+def translate_c(fn_name, pre, fn_sig, has_dispatch):
+    cases = cases_of(fn_name)
+    nstates = max(cases) + 1
+    body = []
+    B = body.append
+    local_adv = set()
+    local_skip = set()
+    # First pass: collect adv/skip targets so we only emit referenced labels.
+    parsed = {}
+    for st in range(nstates):
+        txt = cases.get(st)
+        if txt is None:
+            continue
+        stmts = split_statements(txt)
+        parsed[st] = stmts
+        for stmt in stmts:
+            if stmt[0] == 'if':
+                m = re.fullmatch(r'(ADVANCE|SKIP)\((\d+)\)', stmt[2])
+                assert m, stmt[2]
+                if m.group(1) == 'ADVANCE':
+                    local_adv.add(int(m.group(2)))
+                else:
+                    local_skip.add(int(m.group(2)))
+            elif stmt[0] == 'map':
+                vals = [cval(t) for t in tokenize(stmt[1]) if t != ',']
+                for n in vals[1::2]:
+                    local_adv.add(n)
+
+    B('static TsasmLexToken %s {' % fn_sig)
+    B('  const uint8_t *p = src + pos;')
+    B('  const uint8_t *const end = src + len;')
+    B('  const uint8_t *tstart = p;')
+    B('  const uint8_t *tend = p;')
+    B('  int32_t sym = -1;')
+    B('  int32_t la = 0;')
+    B('  uint32_t step = 0;')
+    if has_dispatch:
+        B('  switch (lex_state) {')
+        for st in range(nstates):
+            B('    case %d: goto %s_st%d;' % (st, pre, st))
+        B('    default: goto done;')
+        B('  }')
+    else:
+        B('  goto %s_st0;' % pre)
+
+    for st in range(nstates):
+        if st in local_adv:
+            B('%s_adv%d: p += step;' % (pre, st))
+        B('%s_st%d:' % (pre, st))
+        B('  DECODE();')
+        stmts = parsed.get(st)
+        if stmts is None:
+            B('  goto done;')
+            continue
+        for stmt in stmts:
+            if stmt[0] == 'if':
+                cond = P(tokenize(stmt[1])).orx()
+                m = re.fullmatch(r'(ADVANCE|SKIP)\((\d+)\)', stmt[2])
+                tgt_n = int(m.group(2))
+                tgt = '%s_%s%d' % (pre, 'adv' if m.group(1) == 'ADVANCE' else 'skip', tgt_n)
+                c_expr = cond_to_c(cond)
+                if true_at_eof(cond) and (pre, st, tgt_n) in eof_cycle:
+                    B('  if (%s) { if (!step) goto done; goto %s; }' % (c_expr, tgt))
+                else:
+                    B('  if (%s) goto %s;' % (c_expr, tgt))
+            elif stmt[0] == 'map':
+                vals = [cval(t) for t in tokenize(stmt[1]) if t != ',']
+                pairs = list(zip(vals[0::2], vals[1::2]))
+                B('  switch (la) {')
+                for ch, n in pairs:
+                    if ch == 0 and (pre, st, n) in eof_cycle:
+                        B('    case 0: if (!step) goto done; goto %s_adv%d;' % (pre, n))
+                    else:
+                        B('    case %d: goto %s_adv%d;' % (ch, pre, n))
+                B('    default: break;')
+                B('  }')
+            else:
+                s = stmt[1]
+                if s.startswith('ACCEPT_TOKEN('):
+                    symname = s[len('ACCEPT_TOKEN('):-1]
+                    B('  sym = %d; tend = p;' % sym[symname])
+                elif s == 'END_STATE()' or s == 'return false':
+                    B('  goto done;')
+                elif s.startswith('eof = lexer->eof'):
+                    pass
+                else:
+                    raise ValueError(s)
+        B('  goto done;')
+    for n in sorted(local_skip):
+        B('%s_skip%d: p += step; tstart = p; goto %s_st%d;' % (pre, n, pre, n))
+    B('done: {')
+    B('  uint32_t s = (uint32_t)(tstart - src);')
+    B('  uint32_t e = (uint32_t)(tend - src);')
+    B('  if (e < s) s = e;')
+    B('  return (TsasmLexToken){ sym, s, e };')
+    B('}')
+    B('}')
+    return body, nstates
+
+
+main_body, cn_main = translate_c(
+    'ts_lex', 'tsl_main',
+    'tsl_lex_main(const uint8_t *src, uint32_t pos, uint32_t len, uint32_t lex_state)', True)
+kw_body, cn_kw = ([], 0)
+if HAS_KW:
+    kw_body, cn_kw = translate_c(
+        'ts_lex_keywords', 'tsl_kw',
+        'tsl_lex_keyword(const uint8_t *src, uint32_t pos, uint32_t len)', False)
+
+co = []
+CW = co.append
+CW('//go:build (tsasm_c || !(linux && amd64)) && cgo')
+CW('// generated by gen.py --c from %s -- do not edit' % src_path)
+CW('#include <stddef.h>')
+CW('#include <stdint.h>')
+CW('#include "tsasm_internal.h"')
+CW('''
+#if defined(__GNUC__) || defined(__clang__)
+#define TS_LIKELY(x)   __builtin_expect(!!(x), 1)
+#define TS_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#define TS_NOINLINE    __attribute__((noinline))
+#else
+#define TS_LIKELY(x)   (x)
+#define TS_UNLIKELY(x) (x)
+#define TS_NOINLINE
+#endif
+
+static TS_NOINLINE int32_t tsl_decode_utf8(const uint8_t *p, const uint8_t *end, uint32_t *step) {
+  size_t avail = (size_t)(end - p);
+  uint8_t b0 = p[0];
+  if (b0 < 0xC2u) goto bad;
+  if (b0 < 0xE0u) {
+    if (avail < 2) goto bad;
+    uint32_t b1 = (uint32_t)(p[1] ^ 0x80u);
+    if (b1 >= 0x40u) goto bad;
+    *step = 2u;
+    return (int32_t)(((uint32_t)(b0 & 0x1Fu) << 6) | b1);
+  }
+  if (b0 < 0xF0u) {
+    if (avail < 3) goto bad;
+    uint32_t b1 = (uint32_t)(p[1] ^ 0x80u);
+    uint32_t b2 = (uint32_t)(p[2] ^ 0x80u);
+    if (b1 >= 0x40u || b2 >= 0x40u) goto bad;
+    uint32_t cp = ((uint32_t)(b0 & 0x0Fu) << 12) | (b1 << 6) | b2;
+    if (cp < 0x800u || (cp - 0xD800u) < 0x800u) goto bad;
+    *step = 3u;
+    return (int32_t)cp;
+  }
+  if (b0 <= 0xF4u) {
+    if (avail < 4) goto bad;
+    uint32_t b1 = (uint32_t)(p[1] ^ 0x80u);
+    uint32_t b2 = (uint32_t)(p[2] ^ 0x80u);
+    uint32_t b3 = (uint32_t)(p[3] ^ 0x80u);
+    if (b1 >= 0x40u || b2 >= 0x40u || b3 >= 0x40u) goto bad;
+    uint32_t cp = ((uint32_t)(b0 & 0x07u) << 18) | (b1 << 12) | (b2 << 6) | b3;
+    if (cp < 0x10000u || cp > 0x10FFFFu) goto bad;
+    *step = 4u;
+    return (int32_t)cp;
+  }
+bad:
+  *step = 1u;
+  return -1;
+}
+
+#define DECODE() do { \\
+  if (TS_UNLIKELY(p >= end)) { la = 0; step = 0u; } \\
+  else { \\
+    uint8_t _b = *p; \\
+    if (TS_LIKELY(_b < 0x80u)) { la = (int32_t)_b; step = 1u; } \\
+    else { la = tsl_decode_utf8(p, end, &step); } \\
+  } \\
+} while (0)
+''')
+
+if c_used_sets:
+    CW('''static inline int tsl_set_contains(const int32_t (*rng)[2], uint32_t count, int32_t la) {
+  uint32_t idx = 0;
+  while (count > 1u) {
+    uint32_t half = count >> 1;
+    uint32_t mid = idx + half;
+    if (la < rng[mid][0]) {
+      count -= half;
+    } else if (la <= rng[mid][1]) {
+      return 1;
+    } else {
+      idx = mid;
+      count -= half;
+    }
+  }
+  return la >= rng[idx][0] && la <= rng[idx][1];
+}
+''')
+    for name in sorted(c_used_sets):
+        rng = charsets[name]
+        CW('static const int32_t tsl_set_%s[%d][2] = {' % (name, len(rng)))
+        for i in range(0, len(rng), 8):
+            CW('  ' + ', '.join('{%d,%d}' % (a, b) for a, b in rng[i:i + 8]) + ',')
+        CW('};')
+        asc = [0] * 128
+        for a, b in rng:
+            for c in range(a, min(b, 127) + 1):
+                asc[c] = 1
+        CW('static const uint8_t tsl_ascii_%s[128] = {' % name)
+        for i in range(0, 128, 32):
+            CW('  ' + ','.join(map(str, asc[i:i + 32])) + ',')
+        CW('};')
+
+
+def emit_c_array(ctype, label, values, per_line=16, suffix=''):
+    CW('static const %s %s[%d] = {' % (ctype, label, len(values)))
+    for i in range(0, len(values), per_line):
+        CW('  ' + ','.join(str(v) + suffix for v in values[i:i + per_line]) + ',')
+    CW('};')
+
+
+emit_c_array('uint16_t', 'tsg_parse_table', flat, 32)
+emit_c_array('uint64_t', 'tsg_actions', actions, 6, 'ull')
+emit_c_array('uint16_t', 'tsg_lex_state', lex_state, 32)
+emit_c_array('uint8_t', 'tsg_reserved_set', reserved_set, 32)
+emit_c_array('uint64_t', 'tsg_reserved_bits', rw_bits, 4, 'ull')
+emit_c_array('uint8_t', 'tsg_symbol_flags', info, 32)
+emit_c_array('uint16_t', 'tsg_public_symbol', [public_map.get(s, s) for s in range(TOTAL_SYMS)], 32)
+emit_c_array('uint32_t', 'tsg_symbol_out',
+             [public_map.get(s, s) | ((info[s] & 2) << 15) | ((info[s] & 1) << 31) for s in range(TOTAL_SYMS)],
+             16, 'u')
+emit_c_array('uint16_t', 'tsg_alias_seq',
+             [v for row in alias_seq for v in row + [0] * (ALIAS_STRIDE - len(row))], 32)
+emit_c_array('uint8_t', 'tsg_field_seq',
+             [v for row in field_seq for v in row + [0] * (ALIAS_STRIDE - len(row))], 32)
+
+CW('static const char *const tsg_symbol_names[%d] = {' % TOTAL_SYMS)
+for s in range(TOTAL_SYMS):
+    CW('  %s,' % names.get(s, '""'))
+CW('};')
+
+CW('static const char *const tsg_field_names[%d] = {' % (FIELD_COUNT + 1))
+for f in range(FIELD_COUNT + 1):
+    CW('  %s,' % (field_names[f] or '""'))
+CW('};')
+
+co += main_body + kw_body
+CW('''
+static const struct TsasmLanguage tsg_language = {
+  .parse_table   = tsg_parse_table,
+  .actions       = tsg_actions,
+  .lex_state     = tsg_lex_state,
+  .reserved_set  = tsg_reserved_set,
+  .reserved_bits = tsg_reserved_bits,
+  .symbol_flags  = tsg_symbol_flags,
+  .public_symbol = tsg_public_symbol,
+  .alias_seq     = tsg_alias_seq,
+  .symbol_names  = tsg_symbol_names,
+  .lex_main      = tsl_lex_main,
+  .lex_keyword   = %s,
+  .nsym          = %du,
+  .total_syms    = %du,
+  .word          = %du,
+  .rwords        = %du,
+  .token_count   = %du,
+  .symbol_out    = tsg_symbol_out,
+  .field_seq     = tsg_field_seq,
+  .field_names   = tsg_field_names,
+  .nfields       = %du,
+};
+
+const TsasmLanguage *tsasm_language_%s(void) { return &tsg_language; }
+''' % ('tsl_lex_keyword' if HAS_KW else '0', SYMBOL_COUNT, TOTAL_SYMS, WORD, RWORDS, TOKEN_COUNT, FIELD_COUNT, NAME))
+
+open('%s/lang_%s_c.c' % (outdir, NAME), 'w').write('\n'.join(co))
+print('%s (C): states=%d large=%d symbols=%d tokens=%d actions=%d conflict_entries=%d lex_states=%d kw_states=%d eof_guards=%d' % (NAME,
+    STATE_COUNT, LARGE_STATE_COUNT, SYMBOL_COUNT, TOKEN_COUNT, len(actions), conflict_entries, cn_main, cn_kw, eof_guards))

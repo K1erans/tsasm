@@ -1,19 +1,22 @@
-//go:build linux && amd64 && cgo
+//go:build cgo
 
-// Package tsasm parses source code with tsasm, a tree-sitter parser runtime
-// in x86-64 assembly, through cgo. It reads the official grammars' parse
-// tables, built in for Go, C, Java and JSON, and gives the syntax tree as a
-// flat preorder array of the nodes tree-sitter shows: the same tree C
-// tree-sitter gives for source without syntax errors.
+// Package tsasm parses source code with tsasm, a fast tree-sitter parser
+// runtime through cgo: hand-written x86-64 assembly on linux/amd64 and a
+// matching portable C11 runtime on all other architectures (ARM64, Apple
+// Silicon, macOS, Windows, RISC-V, etc., or on linux/amd64 with -tags tsasm_c).
+// It reads the official grammars' parse tables, built in for Go, C, Java and
+// JSON, and gives the syntax tree as a flat preorder array of the nodes
+// tree-sitter shows: the same tree C tree-sitter gives for source without
+// syntax errors.
 //
-// Building it needs cgo and a C compiler, which assembles the package's
-// .s files; nothing else. It builds on linux/amd64 only.
+// Building it needs cgo and a C compiler; nothing else.
 //
 // tsasm has no error recovery: source with syntax errors gives ErrSyntax
 // and no tree.
 package tsasm
 
 /*
+#cgo CFLAGS: -O3
 #include "tsasm.h"
 */
 import "C"

@@ -1,3 +1,4 @@
+//go:build !tsasm_c
 # tsasm: tree-sitter style GLR parser runtime, x86-64 (GNU as, intel syntax), any grammar without an external scanner
 #
 # Exports (System V AMD64):
