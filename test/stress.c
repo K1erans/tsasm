@@ -60,7 +60,8 @@ enum { E_ACC = 1, E_SYN = 2, E_LIM = 4, E_OTHER = 8 };
 static int smoke, nthreads = 20, mt_secs = -1;
 static uint64_t base_seed = 1;
 static const char *only, *files_path = "test/files.txt";
-static const char *huge_src = "/usr/lib/go-1.22/src/strings/strings.go";
+static const char *huge_src;  // -huge-src; defaults to $(go env GOROOT)/src/strings/strings.go
+static char huge_src_buf[4096];
 static uint64_t huge_bytes = 220000000ull;
 // The parser charges buffer capacity (about 2x the pages it touches) to its limit, so the raised
 // limit sits far above the 8 GB cgroup cap; the cap is what bounds real memory.
@@ -793,6 +794,14 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "-list")) list = 1;
     else if (!strcmp(argv[i], "-mut") && i + 3 < argc) { mut = 1; mut_f = atol(argv[++i]); mut_s = strtoull(argv[++i], NULL, 0); mut_v = atol(argv[++i]); }
     else { fprintf(stderr, "unknown or incomplete option %s (see the comment at the top of test/stress.c)\n", argv[i]); return 2; }
+  }
+  if (!huge_src) {  // the local Go install's strings.go, wherever GOROOT is
+    FILE *g = popen("go env GOROOT 2>/dev/null", "r");
+    char root[4000] = "";
+    if (g) { if (!fgets(root, sizeof root, g)) root[0] = 0; pclose(g); }
+    root[strcspn(root, "\n")] = 0;
+    snprintf(huge_src_buf, sizeof huge_src_buf, "%s/src/strings/strings.go", root[0] ? root : "/usr/lib/go");
+    huge_src = huge_src_buf;
   }
   if (mt_secs < 0) mt_secs = smoke ? 10 : 60;
   if (nthreads < 1) nthreads = 1;
